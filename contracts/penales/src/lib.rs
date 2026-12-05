@@ -11,10 +11,10 @@
 //! |-------------------------------|--------------|----------------------------------------------------------------|
 //! | Tanda en curso del jugador    | `temporary`  | Es efímera: si la abandonás, expira sola y no paga renta.      |
 //! | Récord del jugador            | `persistent` | Es tu historial: se extiende cada vez que terminás una tanda.  |
-//! | Estadísticas globales         | `instance`   | Datos pequeños de todo el contrato; viven con la instancia.    |
+//! | Estadísticas + salón de fama  | `instance`   | Datos pequeños de todo el contrato; viven con la instancia.    |
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, Address,
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
     Env, Vec,
 };
 
@@ -24,6 +24,8 @@ use soroban_sdk::{
 
 /// Tiros por tanda.
 pub const TIROS_POR_TANDA: u32 = 5;
+/// Cuántos jugadores guarda el salón de la fama.
+pub const TAMANO_SALON: u32 = 5;
 
 pub const IZQUIERDA: u32 = 0;
 pub const CENTRO: u32 = 1;
@@ -46,7 +48,7 @@ pub const TANDA_TTL_EXTENDER: u32 = LEDGERS_POR_HORA;
 pub const RECORD_TTL_UMBRAL: u32 = 7 * LEDGERS_POR_DIA;
 pub const RECORD_TTL_EXTENDER: u32 = 30 * LEDGERS_POR_DIA;
 
-/// Instancia del contrato (código + estadísticas globales).
+/// Instancia del contrato (código + estadísticas globales + salón de la fama).
 pub const INSTANCIA_TTL_UMBRAL: u32 = 7 * LEDGERS_POR_DIA;
 pub const INSTANCIA_TTL_EXTENDER: u32 = 30 * LEDGERS_POR_DIA;
 
@@ -73,6 +75,8 @@ pub enum DataKey {
     TotalTandas,
     /// instance: total de goles anotados en el contrato.
     TotalGoles,
+    /// instance: top de jugadores por goles en su carrera.
+    Salon,
 }
 
 /// Un tiro ya resuelto.
@@ -115,6 +119,26 @@ pub struct Record {
     pub goles: u32,
     pub mejor_tanda: u32,
     pub tandas_perfectas: u32,
+}
+
+/// Evento emitido en cada tiro (lo puede escuchar cualquier indexador).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PenalPateado {
+    #[topic]
+    pub jugador: Address,
+    pub numero: u32,
+    pub direccion: u32,
+    pub portero: u32,
+    pub gol: bool,
+}
+
+/// Entrada del salón de la fama.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Leyenda {
+    pub jugador: Address,
+    pub goles: u32,
 }
 
 // ---------------------------------------------------------------------------
@@ -172,6 +196,15 @@ impl Penales {
                 .extend_ttl(&llave, TANDA_TTL_UMBRAL, TANDA_TTL_EXTENDER);
         }
 
+        PenalPateado {
+            jugador,
+            numero,
+            direccion,
+            portero,
+            gol,
+        }
+        .publish(&env);
+
         Resultado {
             numero,
             direccion,
@@ -182,6 +215,14 @@ impl Penales {
         }
     }
 
+    /// Abandona la tanda en curso (si existe) para empezar de cero.
+    pub fn reiniciar(env: Env, jugador: Address) {
+        jugador.require_auth();
+        env.storage()
+            .temporary()
+            .remove(&DataKey::Tanda(jugador));
+    }
+
     /// Tanda en curso del jugador, o `None` si no tiene (o si expiró).
     pub fn tanda(env: Env, jugador: Address) -> Option<Tanda> {
         env.storage().temporary().get(&DataKey::Tanda(jugador))
@@ -190,6 +231,14 @@ impl Penales {
     /// Récord histórico del jugador, o `None` si nunca terminó una tanda.
     pub fn record(env: Env, jugador: Address) -> Option<Record> {
         env.storage().persistent().get(&DataKey::Record(jugador))
+    }
+
+    /// Los mejores jugadores por goles en su carrera.
+    pub fn salon(env: Env) -> Vec<Leyenda> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Salon)
+            .unwrap_or(Vec::new(&env))
     }
 
     /// (tandas jugadas, goles anotados) en todo el contrato.
@@ -212,8 +261,8 @@ fn extender_instancia(env: &Env) {
         .extend_ttl(INSTANCIA_TTL_UMBRAL, INSTANCIA_TTL_EXTENDER);
 }
 
-/// Guarda el resultado de una tanda terminada en el récord y las estadísticas
-/// globales.
+/// Guarda el resultado de una tanda terminada en el récord, las estadísticas
+/// globales y el salón de la fama.
 fn cerrar_tanda(env: &Env, jugador: &Address, goles: u32) {
     // Récord personal (persistent).
     let llave = DataKey::Record(jugador.clone());
@@ -242,6 +291,43 @@ fn cerrar_tanda(env: &Env, jugador: &Address, goles: u32) {
     let total_goles: u32 = s.get(&DataKey::TotalGoles).unwrap_or(0);
     s.set(&DataKey::TotalTandas, &(total_tandas + 1));
     s.set(&DataKey::TotalGoles, &(total_goles + goles));
+
+    actualizar_salon(env, jugador, record.goles);
+}
+
+/// Mantiene el top `TAMANO_SALON` ordenado de mayor a menor por goles.
+fn actualizar_salon(env: &Env, jugador: &Address, goles: u32) {
+    let actual: Vec<Leyenda> = env
+        .storage()
+        .instance()
+        .get(&DataKey::Salon)
+        .unwrap_or(Vec::new(env));
+
+    let mut nuevo: Vec<Leyenda> = Vec::new(env);
+    let mut insertado = false;
+    for leyenda in actual.iter() {
+        if leyenda.jugador == *jugador {
+            continue; // se vuelve a insertar con sus goles nuevos
+        }
+        if !insertado && goles > leyenda.goles {
+            nuevo.push_back(Leyenda {
+                jugador: jugador.clone(),
+                goles,
+            });
+            insertado = true;
+        }
+        nuevo.push_back(leyenda);
+    }
+    if !insertado {
+        nuevo.push_back(Leyenda {
+            jugador: jugador.clone(),
+            goles,
+        });
+    }
+    while nuevo.len() > TAMANO_SALON {
+        nuevo.pop_back();
+    }
+    env.storage().instance().set(&DataKey::Salon, &nuevo);
 }
 
 #[cfg(test)]
