@@ -8,7 +8,9 @@
 //! La tanda en curso se guarda en almacenamiento `temporary`: si la abandonás,
 //! expira sola y no paga renta.
 
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Vec};
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, panic_with_error, Address, Env, Vec,
+};
 
 // ---------------------------------------------------------------------------
 // Constantes del juego
@@ -35,6 +37,14 @@ pub const TANDA_TTL_EXTENDER: u32 = LEDGERS_POR_HORA;
 // ---------------------------------------------------------------------------
 // Tipos
 // ---------------------------------------------------------------------------
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    /// La dirección debe ser 0 (izquierda), 1 (centro) o 2 (derecha).
+    DireccionInvalida = 1,
+}
 
 #[contracttype]
 #[derive(Clone)]
@@ -87,6 +97,11 @@ impl Penales {
     /// Patea un penal hacia `direccion` (0 = izquierda, 1 = centro, 2 = derecha).
     /// Si el jugador no tiene una tanda en curso, se abre una nueva.
     pub fn patear(env: Env, jugador: Address, direccion: u32) -> Resultado {
+        jugador.require_auth();
+        if direccion > DERECHA {
+            panic_with_error!(&env, Error::DireccionInvalida);
+        }
+
         let llave = DataKey::Tanda(jugador.clone());
         let mut tanda: Tanda = env
             .storage()
@@ -138,3 +153,6 @@ impl Penales {
         env.storage().temporary().get(&DataKey::Tanda(jugador))
     }
 }
+
+#[cfg(test)]
+mod test;
