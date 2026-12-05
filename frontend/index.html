@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Penales Pura Vida · Stellar Testnet</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header class="barra">
+      <div class="marca">
+        <span class="balon">⚽</span>
+        <div>
+          <h1>Penales Pura Vida</h1>
+          <p>Tanda de 5 contra un portero que vive en Stellar</p>
+        </div>
+      </div>
+      <button id="btn-conectar" class="btn">Conectar wallet</button>
+    </header>
+
+    <div id="aviso" class="aviso" hidden></div>
+
+    <main class="layout">
+      <section class="cancha">
+        <div class="marcador">
+          <div>
+            <span class="etiqueta">Tiro</span>
+            <strong id="num-tiro">–</strong>
+          </div>
+          <ol id="puntos" class="puntos"></ol>
+          <div>
+            <span class="etiqueta">Goles</span>
+            <strong id="goles">0</strong>
+          </div>
+        </div>
+
+        <div class="arco" id="arco">
+          <div class="red"></div>
+          <div id="portero" class="portero" data-pos="1">🧤</div>
+          <div id="pelota" class="pelota" data-pos="none">⚽</div>
+          <button class="zona" data-dir="0" aria-label="Patear a la izquierda">Izquierda</button>
+          <button class="zona" data-dir="1" aria-label="Patear al centro">Centro</button>
+          <button class="zona" data-dir="2" aria-label="Patear a la derecha">Derecha</button>
+        </div>
+
+        <p id="mensaje" class="mensaje">Conectá tu wallet y elegí a dónde patear.</p>
+
+        <div class="pie-cancha">
+          <span id="vida-tanda" class="ttl-chip" hidden></span>
+          <button id="btn-reiniciar" class="btn btn-sec" hidden>Abandonar tanda</button>
+          <a id="enlace-tx" class="enlace" target="_blank" rel="noopener" hidden>Ver transacción ↗</a>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <section class="tarjeta">
+          <h2>Tu récord</h2>
+          <dl id="record" class="record">
+            <div><dt>Tandas</dt><dd>–</dd></div>
+            <div><dt>Goles</dt><dd>–</dd></div>
+            <div><dt>Mejor tanda</dt><dd>–</dd></div>
+            <div><dt>Perfectas</dt><dd>–</dd></div>
+          </dl>
+          <p id="vida-record" class="nota"></p>
+        </section>
+
+        <section class="tarjeta">
+          <h2>Salón de la fama</h2>
+          <ol id="salon" class="salon"><li class="vacio">Nadie ha terminado una tanda todavía.</li></ol>
+        </section>
+
+        <section class="tarjeta">
+          <h2>En todo el contrato</h2>
+          <p id="estadisticas" class="nota">–</p>
+          <a id="enlace-contrato" class="enlace" target="_blank" rel="noopener">Ver contrato en Stellar Expert ↗</a>
+        </section>
+
+        <details class="tarjeta reglas">
+          <summary>¿Cómo se juega?</summary>
+          <ol>
+            <li>Conectá Freighter en <b>Testnet</b> (con XLM de Friendbot).</li>
+            <li>Tocá izquierda, centro o derecha del arco. Cada tiro es una transacción.</li>
+            <li>El contrato tira al portero hacia un lado al azar. Si adivina, ataja.</li>
+            <li>Después de 5 tiros, tu resultado queda en tu récord.</li>
+            <li>Si dejás la tanda a medias más de una hora, expira sola (TTL).</li>
+          </ol>
+        </details>
+      </aside>
+    </main>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
