@@ -1,7 +1,8 @@
 #![cfg(test)]
 
 use super::*;
-use soroban_sdk::testutils::Address as _;
+use soroban_sdk::testutils::storage::{Instance as _, Persistent as _, Temporary as _};
+use soroban_sdk::testutils::{Address as _, Ledger};
 use soroban_sdk::Env;
 
 fn preparar() -> (Env, Address, PenalesClient<'static>) {
@@ -126,4 +127,74 @@ fn el_salon_queda_ordenado_y_sin_repetidos() {
             assert_ne!(salon.get(i).unwrap().jugador, salon.get(j).unwrap().jugador);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// TTL
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ttl_de_la_tanda_temporal_es_de_una_hora() {
+    let (env, id, client) = preparar();
+    let jugador = Address::generate(&env);
+    client.patear(&jugador, &IZQUIERDA);
+
+    let ttl = env.as_contract(&id, || {
+        env.storage()
+            .temporary()
+            .get_ttl(&DataKey::Tanda(jugador.clone()))
+    });
+    assert_eq!(ttl, TANDA_TTL_EXTENDER);
+}
+
+#[test]
+fn la_tanda_abandonada_expira_sola() {
+    let (env, _, client) = preparar();
+    let jugador = Address::generate(&env);
+    client.patear(&jugador, &IZQUIERDA);
+    client.patear(&jugador, &DERECHA);
+    assert!(client.tanda(&jugador).is_some());
+
+    // Pasa más de una hora sin que el jugador patee.
+    env.ledger()
+        .with_mut(|l| l.sequence_number += TANDA_TTL_EXTENDER + 1);
+
+    assert_eq!(client.tanda(&jugador), None);
+    // Al volver a patear, empieza una tanda nueva desde el tiro 1.
+    assert_eq!(client.patear(&jugador, &CENTRO).numero, 1);
+}
+
+#[test]
+fn seguir_pateando_mantiene_viva_la_tanda() {
+    let (env, _, client) = preparar();
+    let jugador = Address::generate(&env);
+    client.patear(&jugador, &IZQUIERDA);
+
+    // 50 minutos después (queda menos del umbral) vuelve a patear...
+    env.ledger()
+        .with_mut(|l| l.sequence_number += TANDA_TTL_EXTENDER - TANDA_TTL_UMBRAL + 10);
+    client.patear(&jugador, &DERECHA);
+
+    // ...y 50 minutos más tarde la tanda sigue ahí.
+    env.ledger()
+        .with_mut(|l| l.sequence_number += TANDA_TTL_EXTENDER - TANDA_TTL_UMBRAL + 10);
+    assert_eq!(client.tanda(&jugador).unwrap().tiros.len(), 2);
+}
+
+#[test]
+fn ttl_del_record_y_la_instancia_es_de_30_dias() {
+    let (env, id, client) = preparar();
+    let jugador = Address::generate(&env);
+    jugar_tanda(&client, &jugador);
+
+    let (ttl_record, ttl_instancia) = env.as_contract(&id, || {
+        (
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::Record(jugador.clone())),
+            env.storage().instance().get_ttl(),
+        )
+    });
+    assert!(ttl_record >= RECORD_TTL_EXTENDER);
+    assert!(ttl_instancia >= INSTANCIA_TTL_EXTENDER);
 }
