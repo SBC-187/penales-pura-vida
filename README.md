@@ -6,8 +6,8 @@ Minijuego para el **Pura Vida Arcade** (Pura Vida Bootcamp). La lógica del jueg
 
 | | |
 |---|---|
-| **Contrato en Testnet** | `PEGA_AQUI_LA_DIRECCION_DEL_CONTRATO` |
-| **Explorador** | https://stellar.expert/explorer/testnet/contract/PEGA_AQUI_LA_DIRECCION_DEL_CONTRATO |
+| **Contrato en Testnet** | `CCNTLXR7FJOPD5NSEP3RXKDFNQUS2CYPOKEFJPFQRYRS75MFYRVM7TA3` |
+| **Explorador** | https://stellar.expert/explorer/testnet/contract/CCNTLXR7FJOPD5NSEP3RXKDFNQUS2CYPOKEFJPFQRYRS75MFYRVM7TA3 |
 | **Jugar** | https://SBC-187.github.io/penales-pura-vida/ |
 
 ---
