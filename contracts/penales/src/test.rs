@@ -12,6 +12,13 @@ fn preparar() -> (Env, Address, PenalesClient<'static>) {
     (env, id, client)
 }
 
+fn jugar_tanda(client: &PenalesClient, jugador: &Address) -> u32 {
+    let mut ultimo = None;
+    for i in 0..TIROS_POR_TANDA {
+        ultimo = Some(client.patear(jugador, &(i % 3)));
+    }
+    ultimo.unwrap().goles
+}
 
 #[test]
 fn cada_tiro_respeta_las_reglas() {
@@ -55,6 +62,33 @@ fn la_tanda_en_curso_se_guarda_y_se_borra_al_terminar() {
 }
 
 #[test]
+fn el_record_acumula_tandas() {
+    let (env, _, client) = preparar();
+    let jugador = Address::generate(&env);
+    assert_eq!(client.record(&jugador), None);
+
+    let g1 = jugar_tanda(&client, &jugador);
+    let g2 = jugar_tanda(&client, &jugador);
+
+    let record = client.record(&jugador).unwrap();
+    assert_eq!(record.tandas, 2);
+    assert_eq!(record.goles, g1 + g2);
+    assert_eq!(record.mejor_tanda, g1.max(g2));
+    assert_eq!(client.estadisticas(), (2, g1 + g2));
+}
+
+#[test]
+fn reiniciar_abandona_la_tanda() {
+    let (env, _, client) = preparar();
+    let jugador = Address::generate(&env);
+    client.patear(&jugador, &IZQUIERDA);
+    client.reiniciar(&jugador);
+    assert_eq!(client.tanda(&jugador), None);
+    let r = client.patear(&jugador, &IZQUIERDA);
+    assert_eq!(r.numero, 1);
+}
+
+#[test]
 fn direccion_invalida_falla() {
     let (env, _, client) = preparar();
     let jugador = Address::generate(&env);
@@ -72,4 +106,24 @@ fn patear_requiere_la_firma_del_jugador() {
     let id = env.register(Penales, ());
     let client = PenalesClient::new(&env, &id);
     client.patear(&Address::generate(&env), &IZQUIERDA);
+}
+
+#[test]
+fn el_salon_queda_ordenado_y_sin_repetidos() {
+    let (env, _, client) = preparar();
+    for _ in 0..8 {
+        let jugador = Address::generate(&env);
+        jugar_tanda(&client, &jugador);
+        jugar_tanda(&client, &jugador);
+    }
+    let salon = client.salon();
+    assert!(salon.len() <= TAMANO_SALON);
+    for i in 1..salon.len() {
+        assert!(salon.get(i - 1).unwrap().goles >= salon.get(i).unwrap().goles);
+    }
+    for i in 0..salon.len() {
+        for j in (i + 1)..salon.len() {
+            assert_ne!(salon.get(i).unwrap().jugador, salon.get(j).unwrap().jugador);
+        }
+    }
 }
