@@ -1,0 +1,11 @@
+# Rust / Soroban
+target/
+.stellar/
+test_snapshots/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+
+.DS_Store
