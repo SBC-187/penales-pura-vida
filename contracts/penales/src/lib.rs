@@ -5,11 +5,17 @@
 //! Elegís a dónde patear (izquierda, centro o derecha); el portero se tira
 //! hacia un lado al azar. Si adivina, ataja; si no, es gol.
 //!
-//! La tanda en curso se guarda en almacenamiento `temporary`: si la abandonás,
-//! expira sola y no paga renta.
+//! ## Cómo se usa el almacenamiento (y su TTL)
+//!
+//! | Dato                          | Tipo         | Por qué                                                        |
+//! |-------------------------------|--------------|----------------------------------------------------------------|
+//! | Tanda en curso del jugador    | `temporary`  | Es efímera: si la abandonás, expira sola y no paga renta.      |
+//! | Récord del jugador            | `persistent` | Es tu historial: se extiende cada vez que terminás una tanda.  |
+//! | Estadísticas globales         | `instance`   | Datos pequeños de todo el contrato; viven con la instancia.    |
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, Address, Env, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, Address,
+    Env, Vec,
 };
 
 // ---------------------------------------------------------------------------
@@ -28,11 +34,21 @@ pub const DERECHA: u32 = 2;
 // ---------------------------------------------------------------------------
 
 const LEDGERS_POR_HORA: u32 = 720;
+const LEDGERS_POR_DIA: u32 = 17_280;
 
 /// Tanda en curso (temporary): vive ~1 hora desde el último tiro.
 /// Si quedan menos de ~15 min, se vuelve a estirar a 1 hora.
 pub const TANDA_TTL_UMBRAL: u32 = LEDGERS_POR_HORA / 4;
 pub const TANDA_TTL_EXTENDER: u32 = LEDGERS_POR_HORA;
+
+/// Récord del jugador (persistent): se estira a 30 días al terminar cada tanda
+/// cuando le quedan menos de 7 días.
+pub const RECORD_TTL_UMBRAL: u32 = 7 * LEDGERS_POR_DIA;
+pub const RECORD_TTL_EXTENDER: u32 = 30 * LEDGERS_POR_DIA;
+
+/// Instancia del contrato (código + estadísticas globales).
+pub const INSTANCIA_TTL_UMBRAL: u32 = 7 * LEDGERS_POR_DIA;
+pub const INSTANCIA_TTL_EXTENDER: u32 = 30 * LEDGERS_POR_DIA;
 
 // ---------------------------------------------------------------------------
 // Tipos
@@ -51,6 +67,12 @@ pub enum Error {
 pub enum DataKey {
     /// temporary: tanda en curso de un jugador.
     Tanda(Address),
+    /// persistent: récord histórico de un jugador.
+    Record(Address),
+    /// instance: total de tandas jugadas en el contrato.
+    TotalTandas,
+    /// instance: total de goles anotados en el contrato.
+    TotalGoles,
 }
 
 /// Un tiro ya resuelto.
@@ -85,6 +107,16 @@ pub struct Resultado {
     pub terminada: bool,
 }
 
+/// Historial de un jugador.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Record {
+    pub tandas: u32,
+    pub goles: u32,
+    pub mejor_tanda: u32,
+    pub tandas_perfectas: u32,
+}
+
 // ---------------------------------------------------------------------------
 // Contrato
 // ---------------------------------------------------------------------------
@@ -101,6 +133,7 @@ impl Penales {
         if direccion > DERECHA {
             panic_with_error!(&env, Error::DireccionInvalida);
         }
+        extender_instancia(&env);
 
         let llave = DataKey::Tanda(jugador.clone());
         let mut tanda: Tanda = env
@@ -130,6 +163,7 @@ impl Penales {
         if terminada {
             // La tanda ya no sirve: se borra en vez de esperar a que expire.
             env.storage().temporary().remove(&llave);
+            cerrar_tanda(&env, &jugador, tanda.goles);
         } else {
             // Mientras se juega, la tanda se mantiene viva ~1 hora.
             env.storage().temporary().set(&llave, &tanda);
@@ -152,6 +186,62 @@ impl Penales {
     pub fn tanda(env: Env, jugador: Address) -> Option<Tanda> {
         env.storage().temporary().get(&DataKey::Tanda(jugador))
     }
+
+    /// Récord histórico del jugador, o `None` si nunca terminó una tanda.
+    pub fn record(env: Env, jugador: Address) -> Option<Record> {
+        env.storage().persistent().get(&DataKey::Record(jugador))
+    }
+
+    /// (tandas jugadas, goles anotados) en todo el contrato.
+    pub fn estadisticas(env: Env) -> (u32, u32) {
+        let s = env.storage().instance();
+        (
+            s.get(&DataKey::TotalTandas).unwrap_or(0),
+            s.get(&DataKey::TotalGoles).unwrap_or(0),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Funciones internas
+// ---------------------------------------------------------------------------
+
+fn extender_instancia(env: &Env) {
+    env.storage()
+        .instance()
+        .extend_ttl(INSTANCIA_TTL_UMBRAL, INSTANCIA_TTL_EXTENDER);
+}
+
+/// Guarda el resultado de una tanda terminada en el récord y las estadísticas
+/// globales.
+fn cerrar_tanda(env: &Env, jugador: &Address, goles: u32) {
+    // Récord personal (persistent).
+    let llave = DataKey::Record(jugador.clone());
+    let mut record: Record = env.storage().persistent().get(&llave).unwrap_or(Record {
+        tandas: 0,
+        goles: 0,
+        mejor_tanda: 0,
+        tandas_perfectas: 0,
+    });
+    record.tandas += 1;
+    record.goles += goles;
+    if goles > record.mejor_tanda {
+        record.mejor_tanda = goles;
+    }
+    if goles == TIROS_POR_TANDA {
+        record.tandas_perfectas += 1;
+    }
+    env.storage().persistent().set(&llave, &record);
+    env.storage()
+        .persistent()
+        .extend_ttl(&llave, RECORD_TTL_UMBRAL, RECORD_TTL_EXTENDER);
+
+    // Estadísticas globales (instance).
+    let s = env.storage().instance();
+    let total_tandas: u32 = s.get(&DataKey::TotalTandas).unwrap_or(0);
+    let total_goles: u32 = s.get(&DataKey::TotalGoles).unwrap_or(0);
+    s.set(&DataKey::TotalTandas, &(total_tandas + 1));
+    s.set(&DataKey::TotalGoles, &(total_goles + goles));
 }
 
 #[cfg(test)]
